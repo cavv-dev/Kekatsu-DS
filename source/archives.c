@@ -48,7 +48,9 @@ static ExtractStatus extractFile(unzFile zipFile, const char* outFilePath)
         }
     }
 
-    fclose(fp);
+    if (fclose(fp) != 0)
+        return EXTRACT_ERR_FILE_WRITE;
+
     return (bytesRead < 0) ? EXTRACT_ERR_FILE_READ : EXTRACT_SUCCESS;
 }
 

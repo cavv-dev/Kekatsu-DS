@@ -626,6 +626,10 @@ static void downloadEntry(Entry e)
         snprintf(tempMessage, sizeof(tempMessage), "%s: %s", tr("Download failed"), tr("could not create file"));
         windowPrompt(tr("Error"), tempMessage, tr("Ok"), NULL);
         return;
+    case DOWNLOAD_ERR_FILE_WRITE_FAILED:
+        snprintf(tempMessage, sizeof(tempMessage), "%s: %s", tr("Download failed"), tr("could not write file"));
+        windowPrompt(tr("Error"), tempMessage, tr("Ok"), NULL);
+        return;
     case DOWNLOAD_ERR_PERFORM_FAILED:
         snprintf(tempMessage, sizeof(tempMessage), "%s: %s", tr("Download failed"), tr("could not perform download"));
         windowPrompt(tr("Error"), tempMessage, tr("Ok"), NULL);
