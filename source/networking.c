@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 // Keep this small: Wi-Fi isn't serviced while the buffer is written to the SD card
@@ -14,6 +15,8 @@
 #define CONNECT_TIMEOUT 15L // Seconds
 #define STALL_TIMEOUT 20L // Seconds
 #define MAX_ATTEMPTS 5
+// Long transfers can stall after about a minute, so continue on a new connection before that
+#define CONNECTION_MAX_TIME 30 // Seconds
 #define RETRY_DELAY_FRAMES 120
 #define USER_AGENT APP_NAME "/" APP_VERSION " (DS)"
 
@@ -56,6 +59,9 @@ struct ProgressData {
     size_t (*callback)(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
     curl_off_t offset;
     curl_off_t total;
+    time_t startTime;
+    bool canRenew;
+    bool renew;
 };
 
 static bool flushWriteData(struct WriteData* writeData)
@@ -104,7 +110,15 @@ static int progressCallback(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
     if (progressData->callback)
         progressData->callback(NULL, progressData->total, dlnow + progressData->offset, ultotal, ulnow);
 
-    return stopDownloadSignal ? 1 : 0;
+    if (stopDownloadSignal)
+        return 1;
+
+    if (progressData->canRenew && dlnow > 0 && dlnow < dltotal && time(NULL) - progressData->startTime >= CONNECTION_MAX_TIME) {
+        progressData->renew = true;
+        return 1;
+    }
+
+    return 0;
 }
 
 static void setCommonOptions(CURL* curl, const char* url)
@@ -141,7 +155,7 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
         return DOWNLOAD_ERR_FILE_OPEN_FAILED;
     }
 
-    struct ProgressData progressData = { .callback = downloadProgressCallback };
+    struct ProgressData progressData = { .callback = downloadProgressCallback, .canRenew = true };
 
     setCommonOptions(curl, url);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -159,9 +173,22 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
     CURLcode res;
 
     while (true) {
+        progressData.renew = false;
+        progressData.startTime = time(NULL);
         curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, progressData.offset);
         res = curl_easy_perform(curl);
         flushWriteData(&writeData);
+
+        // Not an error, just continue from here on a new connection
+        if (progressData.renew && !stopDownloadSignal && !writeData.failed) {
+            long position = ftell(writeData.fp);
+            if (position > progressData.offset) {
+                progressData.offset = position;
+                for (int i = 0; i < 30; i++)
+                    cothread_yield_irq(IRQ_VBLANK);
+                continue;
+            }
+        }
 
         if (res == CURLE_OK || res == CURLE_HTTP_RETURNED_ERROR || stopDownloadSignal || writeData.failed || --attempts <= 0)
             break;
@@ -174,6 +201,7 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
                 break;
             }
             progressData.offset = 0;
+            progressData.canRenew = false;
         } else {
             long position = ftell(writeData.fp);
             if (position < 0) {
