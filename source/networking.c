@@ -8,7 +8,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#define BUFFER_SIZE (1024 * 1024) // 1 MiB
+// Keep this small: Wi-Fi isn't serviced while the buffer is written to the SD card
+#define BUFFER_SIZE (64 * 1024)
 #define WIFI_CONNECT_TIMEOUT 30 // Seconds
 #define USER_AGENT APP_NAME "/" APP_VERSION " (DS)"
 
