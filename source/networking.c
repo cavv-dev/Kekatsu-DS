@@ -13,6 +13,8 @@
 #define WIFI_CONNECT_TIMEOUT 30 // Seconds
 #define CONNECT_TIMEOUT 15L // Seconds
 #define STALL_TIMEOUT 20L // Seconds
+#define MAX_ATTEMPTS 5
+#define RETRY_DELAY_FRAMES 120
 #define USER_AGENT APP_NAME "/" APP_VERSION " (DS)"
 
 NetworkingInitStatus initNetworking(void)
@@ -52,6 +54,8 @@ struct WriteData {
 
 struct ProgressData {
     size_t (*callback)(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
+    curl_off_t offset;
+    curl_off_t total;
 };
 
 static bool flushWriteData(struct WriteData* writeData)
@@ -93,8 +97,12 @@ static int progressCallback(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
 {
     struct ProgressData* progressData = (struct ProgressData*)clientp;
 
+    // When resuming, curl only counts the remaining part of the file
+    if (dltotal)
+        progressData->total = dltotal + progressData->offset;
+
     if (progressData->callback)
-        progressData->callback(NULL, dltotal, dlnow, ultotal, ulnow);
+        progressData->callback(NULL, progressData->total, dlnow + progressData->offset, ultotal, ulnow);
 
     return stopDownloadSignal ? 1 : 0;
 }
@@ -146,10 +154,40 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
     }
 
-    CURLcode res = curl_easy_perform(curl);
-    flushWriteData(&writeData);
+    // Box arts are not worth the wait
+    int attempts = downloadProgressCallback ? MAX_ATTEMPTS : 1;
+    CURLcode res;
 
-    if (fclose(writeData.fp) != 0)
+    while (true) {
+        curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, progressData.offset);
+        res = curl_easy_perform(curl);
+        flushWriteData(&writeData);
+
+        if (res == CURLE_OK || res == CURLE_HTTP_RETURNED_ERROR || stopDownloadSignal || writeData.failed || --attempts <= 0)
+            break;
+
+        if (res == CURLE_RANGE_ERROR) {
+            // The server can't resume, start over
+            writeData.fp = freopen(path, "wb", writeData.fp);
+            if (!writeData.fp) {
+                writeData.failed = true;
+                break;
+            }
+            progressData.offset = 0;
+        } else {
+            long position = ftell(writeData.fp);
+            if (position < 0) {
+                writeData.failed = true;
+                break;
+            }
+            progressData.offset = position;
+        }
+
+        for (int i = 0; i < RETRY_DELAY_FRAMES; i++)
+            cothread_yield_irq(IRQ_VBLANK);
+    }
+
+    if (writeData.fp && fclose(writeData.fp) != 0)
         writeData.failed = true;
 
     free(writeData.buffer);
