@@ -2,16 +2,35 @@
 
 #include "config.h"
 #include <dswifi9.h>
+#include <nds.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #define BUFFER_SIZE 1024 * 1024 // 1 MiB
+#define WIFI_CONNECT_TIMEOUT 30 // Seconds
 #define USER_AGENT APP_NAME "/" APP_VERSION " (DS)"
 
 NetworkingInitStatus initNetworking(void)
 {
-    if (!Wifi_InitDefault(WFC_CONNECT | WIFI_ATTEMPT_DSI_MODE))
+    printf("\n  Starting Wi-Fi...");
+    if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE))
+        return NETWORKING_INIT_ERR_WIFI_CONNECT;
+
+    // WFC_CONNECT would wait forever if the access point never answers
+    printf("\n  Connecting to Wi-Fi...");
+    Wifi_AutoConnect();
+
+    int status = ASSOCSTATUS_DISCONNECTED;
+    for (int i = 0; i < WIFI_CONNECT_TIMEOUT * 60; i++) {
+        status = Wifi_AssocStatus();
+        if (status == ASSOCSTATUS_ASSOCIATED || status == ASSOCSTATUS_CANNOTCONNECT)
+            break;
+        cothread_yield_irq(IRQ_VBLANK);
+    }
+
+    if (status != ASSOCSTATUS_ASSOCIATED)
         return NETWORKING_INIT_ERR_WIFI_CONNECT;
 
     curl_global_init(CURL_GLOBAL_DEFAULT);
