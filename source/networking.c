@@ -11,6 +11,8 @@
 // Keep this small: Wi-Fi isn't serviced while the buffer is written to the SD card
 #define BUFFER_SIZE (64 * 1024)
 #define WIFI_CONNECT_TIMEOUT 30 // Seconds
+#define CONNECT_TIMEOUT 15L // Seconds
+#define STALL_TIMEOUT 20L // Seconds
 #define USER_AGENT APP_NAME "/" APP_VERSION " (DS)"
 
 NetworkingInitStatus initNetworking(void)
@@ -97,6 +99,18 @@ static int progressCallback(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
     return stopDownloadSignal ? 1 : 0;
 }
 
+static void setCommonOptions(CURL* curl, const char* url)
+{
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT);
+    // Give up when the connection stalls instead of waiting forever
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, STALL_TIMEOUT);
+}
+
 DownloadStatus downloadFile(const char* path, const char* url, size_t (*downloadProgressCallback)(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t))
 {
     stopDownloadSignal = false;
@@ -121,11 +135,7 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
 
     struct ProgressData progressData = { .callback = downloadProgressCallback };
 
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 7L);
+    setCommonOptions(curl, url);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeDataCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeData);
@@ -200,11 +210,7 @@ DownloadStatus downloadToString(char* result, size_t bufferSize, const char* url
     writeData.currentPos = 0;
     result[0] = '\0';
 
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 7L);
+    setCommonOptions(curl, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, memoryWriteCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeData);
 
