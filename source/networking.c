@@ -48,6 +48,10 @@ struct WriteData {
     bool failed;
 };
 
+struct ProgressData {
+    size_t (*callback)(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
+};
+
 static bool flushWriteData(struct WriteData* writeData)
 {
     if (writeData->bufferPos > 0 && fwrite(writeData->buffer, 1, writeData->bufferPos, writeData->fp) != writeData->bufferPos)
@@ -82,6 +86,17 @@ static size_t writeDataCallback(void* ptr, size_t size, size_t nmemb, void* user
     return totalSize;
 }
 
+// Called by curl even when no data is arriving, so a stalled download can still be cancelled
+static int progressCallback(void* clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow)
+{
+    struct ProgressData* progressData = (struct ProgressData*)clientp;
+
+    if (progressData->callback)
+        progressData->callback(NULL, dltotal, dlnow, ultotal, ulnow);
+
+    return stopDownloadSignal ? 1 : 0;
+}
+
 DownloadStatus downloadFile(const char* path, const char* url, size_t (*downloadProgressCallback)(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t))
 {
     stopDownloadSignal = false;
@@ -104,6 +119,8 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
         return DOWNLOAD_ERR_FILE_OPEN_FAILED;
     }
 
+    struct ProgressData progressData = { .callback = downloadProgressCallback };
+
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -115,8 +132,8 @@ DownloadStatus downloadFile(const char* path, const char* url, size_t (*download
 
     if (downloadProgressCallback) {
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, NULL);
-        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, downloadProgressCallback);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progressData);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
     }
 
     CURLcode res = curl_easy_perform(curl);
