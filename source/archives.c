@@ -76,8 +76,10 @@ ExtractStatus extractZip(const char* filePath, const char* inPath, const char* o
 
             char* outDirName = zipFilePath + strlen(inPath);
 
-            if (strlen(outPath) + strlen(outDirName) > PATH_MAX - 1)
+            if (strlen(outPath) + strlen(outDirName) > PATH_MAX - 1) {
+                unzClose(zipFile);
                 return EXTRACT_ERR_FILE_READ;
+            }
 
             char newOutPath[PATH_MAX];
             joinPath(newOutPath, outPath, outDirName);
@@ -140,8 +142,11 @@ ExtractStatus extractAllZip(const char* filePath, const char* outDir)
             return EXTRACT_ERR_FILE_READ;
         }
 
-        if (strlen(outDir) + strlen(zipFilePath) > PATH_MAX - 1)
+        if (strlen(outDir) + strlen(zipFilePath) > PATH_MAX - 1) {
+            unzCloseCurrentFile(zipFile);
+            unzClose(zipFile);
             return EXTRACT_ERR_FILE_READ;
+        }
 
         char outFilePath[PATH_MAX];
         joinPath(outFilePath, outDir, zipFilePath);
